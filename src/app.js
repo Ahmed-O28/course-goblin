@@ -22,7 +22,7 @@ const IS_PROD = process.env.NODE_ENV === "production";
 const PUBLIC_DIR = path.join(process.cwd(), "public");
 const SESSIONS_ROOT_DIR = path.join(process.cwd(), "downloads", "sessions");
 
-const MAX_SESSIONS = Number(process.env.MAX_SESSIONS) || 10;
+const MAX_SESSIONS = Number(process.env.MAX_SESSIONS) || 3;
 const SESSION_IDLE_MS = Number(process.env.SESSION_IDLE_MS) || 15 * 60 * 1000;
 const CLEANUP_INTERVAL_MS = 60 * 1000;
 const COOKIE_NAME = "ssn_sid";
@@ -53,7 +53,17 @@ async function getSharedBrowser() {
 
     if (!sharedBrowserPromise) {
         sharedBrowserPromise = chromium
-            .launch({ headless: true })
+            .launch({
+                headless: true,
+                args: [
+                    "--no-sandbox",
+                    "--disable-setuid-sandbox",
+                    "--disable-dev-shm-usage",
+                    "--disable-gpu",
+                    "--disable-extensions",
+                    "--disable-background-networking",
+                ],
+            })
             .then((browser) => {
                 sharedBrowser = browser;
                 browser.on("disconnected", () => {
