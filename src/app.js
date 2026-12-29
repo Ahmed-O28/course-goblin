@@ -1,6 +1,8 @@
 const http = require("http");
 const fs = require("fs");
 const path = require("path");
+const crypto = require("crypto");
+const { chromium } = require("playwright");
 const { loginToLms } = require("./lms/login");
 const {
     listCoursesByCategory,
@@ -16,8 +18,14 @@ const { createZipArchive } = require("./archive/zipCreator");
 
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || "0.0.0.0";
+const IS_PROD = process.env.NODE_ENV === "production";
 const PUBLIC_DIR = path.join(process.cwd(), "public");
-const DOWNLOADS_DIR = path.join(process.cwd(), "downloads");
+const SESSIONS_ROOT_DIR = path.join(process.cwd(), "downloads", "sessions");
+
+const MAX_SESSIONS = Number(process.env.MAX_SESSIONS) || 10;
+const SESSION_IDLE_MS = Number(process.env.SESSION_IDLE_MS) || 15 * 60 * 1000;
+const CLEANUP_INTERVAL_MS = 60 * 1000;
+const COOKIE_NAME = "ssn_sid";
 
 const MIME_TYPES = {
     ".html": "text/html; charset=utf-8",
@@ -29,44 +37,223 @@ const MIME_TYPES = {
     ".ico": "image/x-icon",
 };
 
-const state = {
-    browser: null,
-    page: null,
-    connected: false,
-    userId: null,
-    busy: false,
-    currentCourse: null,
-    scannedSections: null,
-    archivePaths: new Map(),
-    logs: [],
-    sseClients: new Set(),
-};
+/** @type {Map<string, object>} */
+const sessions = new Map();
+let sharedBrowser = null;
+let sharedBrowserPromise = null;
 
-function emit(event, data) {
+/**
+ * Launch (or reuse) a single headless Chromium process shared across all students.
+ * Each student gets their own isolated BrowserContext inside it.
+ */
+async function getSharedBrowser() {
+    if (sharedBrowser && sharedBrowser.isConnected()) {
+        return sharedBrowser;
+    }
+
+    if (!sharedBrowserPromise) {
+        sharedBrowserPromise = chromium
+            .launch({ headless: true })
+            .then((browser) => {
+                sharedBrowser = browser;
+                browser.on("disconnected", () => {
+                    if (sharedBrowser === browser) {
+                        sharedBrowser = null;
+                    }
+                });
+                return browser;
+            })
+            .finally(() => {
+                sharedBrowserPromise = null;
+            });
+    }
+
+    return sharedBrowserPromise;
+}
+
+function parseCookies(req) {
+    const header = req.headers.cookie || "";
+    const cookies = {};
+    for (const part of header.split(";")) {
+        const idx = part.indexOf("=");
+        if (idx === -1) continue;
+        const key = part.slice(0, idx).trim();
+        const value = part.slice(idx + 1).trim();
+        if (key) cookies[key] = decodeURIComponent(value);
+    }
+    return cookies;
+}
+
+function setSessionCookie(res, sid) {
+    const parts = [
+        `${COOKIE_NAME}=${encodeURIComponent(sid)}`,
+        "HttpOnly",
+        "SameSite=Lax",
+        "Path=/",
+    ];
+    res.setHeader("Set-Cookie", parts.join("; "));
+}
+
+function createSessionObject(sid) {
+    return {
+        id: sid,
+        browser: null,
+        context: null,
+        page: null,
+        ownsBrowser: false,
+        connected: false,
+        userId: null,
+        busy: false,
+        currentCourse: null,
+        scannedSections: null,
+        tempDir: path.join(SESSIONS_ROOT_DIR, sid),
+        archivePaths: new Map(),
+        logs: [],
+        sseClients: new Set(),
+        lastActive: Date.now(),
+    };
+}
+
+/**
+ * Return the existing session for this browser/phone, or create a new isolated one.
+ */
+function getOrCreateSession(req, res) {
+    const cookies = parseCookies(req);
+    let sid = cookies[COOKIE_NAME];
+
+    if (sid && sessions.has(sid)) {
+        const existing = sessions.get(sid);
+        existing.lastActive = Date.now();
+        return existing;
+    }
+
+    // Generate a safe UUID session ID.
+    sid = crypto.randomUUID();
+    const session = createSessionObject(sid);
+    sessions.set(sid, session);
+    setSessionCookie(res, sid);
+    return session;
+}
+
+function getEffectiveSaveDir(session, requestedSaveDir) {
+    // In production/cloud mode, always confine files to this student's private folder.
+    if (IS_PROD) {
+        return session.tempDir;
+    }
+    const trimmed = String(requestedSaveDir || "").trim();
+    return trimmed || session.tempDir;
+}
+
+function emit(session, event, data) {
     const payload = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
-    for (const res of state.sseClients) {
+    for (const res of session.sseClients) {
         try {
             res.write(payload);
         } catch {
-            state.sseClients.delete(res);
+            session.sseClients.delete(res);
         }
     }
 }
 
-function log(message, level = "info") {
+function log(session, message, level = "info") {
     const clean = String(message).replace(/\x1b\[[0-9;]*m/g, "");
     const entry = {
         time: new Date().toLocaleTimeString("en-GB", { hour12: false }),
         level,
         message: clean,
     };
-    state.logs.push(entry);
-    if (state.logs.length > 250) {
-        state.logs.shift();
+    session.logs.push(entry);
+    if (session.logs.length > 200) {
+        session.logs.shift();
     }
-    emit("log", entry);
-    console.log(`[${entry.time}] ${entry.message}`);
+    emit(session, "log", entry);
+    console.log(`[${entry.time}] [${session.id.slice(0, 6)}] ${entry.message}`);
 }
+
+function listSessionArchives(session) {
+    const items = [];
+    for (const [name, fullPath] of session.archivePaths.entries()) {
+        if (!fs.existsSync(fullPath)) continue;
+        const stat = fs.statSync(fullPath);
+        items.push({
+            filename: name,
+            path: IS_PROD ? undefined : fullPath,
+            sizeBytes: stat.size,
+            updatedAt: stat.mtime.toISOString(),
+            downloadUrl: `/api/archives/${encodeURIComponent(name)}`,
+        });
+    }
+    return items.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}
+
+function getPublicStatus(session) {
+    return {
+        connected: session.connected,
+        userId: session.userId,
+        busy: session.busy,
+        currentCourse: session.currentCourse,
+        archives: listSessionArchives(session),
+    };
+}
+
+/**
+ * Close a single student's browser context and delete their temporary files.
+ */
+async function closeSession(session, { removeFiles = false } = {}) {
+    if (session.context) {
+        await session.context.close().catch(() => {});
+    }
+    if (session.ownsBrowser && session.browser) {
+        await session.browser.close().catch(() => {});
+    }
+
+    session.context = null;
+    session.page = null;
+    session.browser = null;
+    session.ownsBrowser = false;
+    session.connected = false;
+    session.userId = null;
+    session.currentCourse = null;
+    session.scannedSections = null;
+
+    if (removeFiles) {
+        session.archivePaths.clear();
+        session.logs = [];
+        try {
+            fs.rmSync(session.tempDir, { recursive: true, force: true });
+        } catch {
+            // Ignore cleanup errors
+        }
+    }
+
+    emit(session, "status", getPublicStatus(session));
+}
+
+function countConnectedSessions() {
+    let total = 0;
+    for (const s of sessions.values()) {
+        if (s.connected || s.busy) total++;
+    }
+    return total;
+}
+
+// Periodically clean up idle sessions so RAM and disk stay healthy on Render.
+const cleanupTimer = setInterval(async () => {
+    const now = Date.now();
+    for (const [sid, session] of sessions.entries()) {
+        if (session.busy) continue;
+        if (now - session.lastActive > SESSION_IDLE_MS) {
+            if (session.connected) {
+                log(session, "Session expired due to inactivity.");
+            }
+            await closeSession(session, { removeFiles: true });
+            if (session.sseClients.size === 0) {
+                sessions.delete(sid);
+            }
+        }
+    }
+}, CLEANUP_INTERVAL_MS);
+cleanupTimer.unref();
 
 function sendJson(res, statusCode, payload) {
     const body = JSON.stringify(payload);
@@ -108,70 +295,6 @@ function readJsonBody(req, maxBytes = 1024 * 1024) {
     });
 }
 
-function listRecentArchives() {
-    const items = new Map();
-
-    // Include archives created in custom save directories during this session.
-    for (const [name, fullPath] of state.archivePaths.entries()) {
-        if (!fs.existsSync(fullPath)) continue;
-        const stat = fs.statSync(fullPath);
-        items.set(name, {
-            filename: name,
-            path: fullPath,
-            sizeBytes: stat.size,
-            updatedAt: stat.mtime.toISOString(),
-            downloadUrl: `/api/archives/${encodeURIComponent(name)}`,
-        });
-    }
-
-    if (fs.existsSync(DOWNLOADS_DIR)) {
-        for (const name of fs.readdirSync(DOWNLOADS_DIR)) {
-            if (!name.toLowerCase().endsWith(".zip")) continue;
-            if (items.has(name)) continue;
-            const fullPath = path.join(DOWNLOADS_DIR, name);
-            const stat = fs.statSync(fullPath);
-            items.set(name, {
-                filename: name,
-                path: fullPath,
-                sizeBytes: stat.size,
-                updatedAt: stat.mtime.toISOString(),
-                downloadUrl: `/api/archives/${encodeURIComponent(name)}`,
-            });
-        }
-    }
-
-    return Array.from(items.values()).sort((a, b) =>
-        b.updatedAt.localeCompare(a.updatedAt)
-    );
-}
-
-async function closeSession() {
-    if (state.browser) {
-        try {
-            await state.browser.close();
-        } catch {
-            // Browser may already be closed
-        }
-    }
-    state.browser = null;
-    state.page = null;
-    state.connected = false;
-    state.userId = null;
-    state.currentCourse = null;
-    state.scannedSections = null;
-    emit("status", getPublicStatus());
-}
-
-function getPublicStatus() {
-    return {
-        connected: state.connected,
-        userId: state.userId,
-        busy: state.busy,
-        currentCourse: state.currentCourse,
-        archives: listRecentArchives(),
-    };
-}
-
 function serveStaticFile(reqPath, res) {
     const cleanPath = reqPath === "/" ? "/index.html" : reqPath;
     const normalized = path.normalize(cleanPath).replace(/^(\.\.(\/|\\|$))+/, "");
@@ -195,28 +318,30 @@ function serveStaticFile(reqPath, res) {
 
 async function handleApi(req, res, url) {
     const { pathname } = url;
+    const session = getOrCreateSession(req, res);
 
-    // Live SSE event stream
+    // Per-user live SSE event stream
     if (req.method === "GET" && pathname === "/api/events") {
         res.writeHead(200, {
             "Content-Type": "text/event-stream",
             "Cache-Control": "no-cache",
             Connection: "keep-alive",
         });
-        res.write(`event: status\ndata: ${JSON.stringify(getPublicStatus())}\n\n`);
-        for (const entry of state.logs.slice(-50)) {
+        res.write(`event: status\ndata: ${JSON.stringify(getPublicStatus(session))}\n\n`);
+        for (const entry of session.logs.slice(-50)) {
             res.write(`event: log\ndata: ${JSON.stringify(entry)}\n\n`);
         }
-        state.sseClients.add(res);
-        req.on("close", () => state.sseClients.delete(res));
+        session.sseClients.add(res);
+        req.on("close", () => session.sseClients.delete(res));
         return;
     }
 
     if (req.method === "GET" && pathname === "/api/status") {
-        sendJson(res, 200, { ok: true, ...getPublicStatus() });
+        sendJson(res, 200, { ok: true, ...getPublicStatus(session) });
         return;
     }
 
+    // Serve ZIP archive only if it belongs to this student's session.
     if (req.method === "GET" && pathname.startsWith("/api/archives/")) {
         const rawName = decodeURIComponent(pathname.slice("/api/archives/".length));
         const filename = path.basename(rawName);
@@ -224,18 +349,9 @@ async function handleApi(req, res, url) {
             sendJson(res, 400, { ok: false, error: "Invalid archive name." });
             return;
         }
-        const trackedPath = state.archivePaths.get(filename);
-        const filePath =
-            trackedPath && fs.existsSync(trackedPath)
-                ? trackedPath
-                : path.join(DOWNLOADS_DIR, filename);
-
-        if (!fs.existsSync(filePath)) {
-            sendJson(res, 404, { ok: false, error: "Archive not found." });
-            return;
-        }
-        if (!trackedPath && !filePath.startsWith(DOWNLOADS_DIR)) {
-            sendJson(res, 403, { ok: false, error: "Forbidden." });
+        const filePath = session.archivePaths.get(filename);
+        if (!filePath || !fs.existsSync(filePath)) {
+            sendJson(res, 404, { ok: false, error: "Archive not found for this session." });
             return;
         }
         const stat = fs.statSync(filePath);
@@ -249,176 +365,185 @@ async function handleApi(req, res, url) {
     }
 
     if (req.method === "POST" && pathname === "/api/login") {
-        if (state.busy) {
+        if (session.busy) {
             sendJson(res, 409, { ok: false, error: "Another operation is running." });
             return;
         }
-        state.busy = true;
-        emit("status", getPublicStatus());
+        if (!session.connected && countConnectedSessions() >= MAX_SESSIONS) {
+            sendJson(res, 503, {
+                ok: false,
+                error: "Server is busy right now. Please try again in a minute.",
+            });
+            return;
+        }
+
+        session.busy = true;
+        emit(session, "status", getPublicStatus(session));
         try {
             const body = await readJsonBody(req);
             const digitalId = String(body.digitalId || "").trim();
             const password = String(body.password || "");
-            const showBrowser = Boolean(body.showBrowser);
+            const showBrowser = !IS_PROD && Boolean(body.showBrowser);
 
             if (!digitalId || !password) {
                 throw new Error("SSN Digital ID and password are required.");
             }
 
-            await closeSession();
-            log(`Connecting to SSN LMS as ${digitalId}...`);
+            await closeSession(session);
+            log(session, `Connecting to SSN LMS as ${digitalId}...`);
 
-            const { browser, page } = await loginToLms({
+            // Reuse one shared Chromium for headless users; launch separately only if showBrowser is checked locally.
+            const browserToReuse = showBrowser ? null : await getSharedBrowser();
+
+            const result = await loginToLms({
                 digitalId,
                 password,
                 headless: !showBrowser,
-                onLog: (msg) => log(msg),
+                browser: browserToReuse,
+                onLog: (msg) => log(session, msg),
             });
 
-            state.browser = browser;
-            state.page = page;
-            state.connected = true;
-            state.userId = digitalId;
+            session.browser = result.browser;
+            session.context = result.context;
+            session.page = result.page;
+            session.ownsBrowser = result.ownsBrowser;
+            session.connected = true;
+            session.userId = digitalId;
 
-            browser.on("disconnected", () => {
-                if (state.browser === browser) {
-                    state.browser = null;
-                    state.page = null;
-                    state.connected = false;
-                    state.userId = null;
-                    state.currentCourse = null;
-                    state.scannedSections = null;
-                    log("Browser session closed.", "warn");
-                    emit("status", getPublicStatus());
-                }
-            });
+            if (result.ownsBrowser) {
+                result.browser.on("disconnected", () => {
+                    if (session.browser === result.browser) {
+                        session.browser = null;
+                        session.context = null;
+                        session.page = null;
+                        session.connected = false;
+                        session.userId = null;
+                        log(session, "Browser session closed.", "warn");
+                        emit(session, "status", getPublicStatus(session));
+                    }
+                });
+            }
 
-            log("Opening My Courses...");
-            await page.goto(MY_COURSES_URL, {
+            log(session, "Opening My Courses...");
+            await session.page.goto(MY_COURSES_URL, {
                 waitUntil: "domcontentloaded",
                 timeout: 20000,
             });
 
-            log("Ready.", "success");
-            sendJson(res, 200, { ok: true, ...getPublicStatus() });
+            log(session, "Ready.", "success");
+            sendJson(res, 200, { ok: true, ...getPublicStatus(session) });
         } catch (error) {
-            log(`Login failed: ${error.message}`, "error");
-            await closeSession();
+            log(session, `Login failed: ${error.message}`, "error");
+            await closeSession(session);
             sendJson(res, 400, { ok: false, error: error.message });
         } finally {
-            state.busy = false;
-            emit("status", getPublicStatus());
+            session.busy = false;
+            emit(session, "status", getPublicStatus(session));
         }
         return;
     }
 
     if (req.method === "POST" && pathname === "/api/logout") {
-        await closeSession();
-        log("Disconnected from SSN LMS.");
-        sendJson(res, 200, { ok: true, ...getPublicStatus() });
+        await closeSession(session, { removeFiles: true });
+        log(session, "Signed out and cleared session data.");
+        sendJson(res, 200, { ok: true, ...getPublicStatus(session) });
         return;
     }
 
     if (req.method === "POST" && pathname === "/api/courses") {
-        if (!state.connected || !state.page) {
+        if (!session.connected || !session.page) {
             sendJson(res, 401, { ok: false, error: "Connect to SSN LMS first." });
             return;
         }
-        if (state.busy) {
+        if (session.busy) {
             sendJson(res, 409, { ok: false, error: "Another operation is running." });
             return;
         }
-        state.busy = true;
-        emit("status", getPublicStatus());
+        session.busy = true;
+        emit(session, "status", getPublicStatus(session));
         try {
             const body = await readJsonBody(req);
             const category = String(body.category || "all").trim();
-            const courses = await listCoursesByCategory(state.page, category, {
-                onLog: (msg) => log(msg),
+            const courses = await listCoursesByCategory(session.page, category, {
+                onLog: (msg) => log(session, msg),
             });
             sendJson(res, 200, { ok: true, category, courses });
         } catch (error) {
-            log(`Failed to load courses: ${error.message}`, "error");
+            log(session, `Failed to load courses: ${error.message}`, "error");
             sendJson(res, 400, { ok: false, error: error.message });
         } finally {
-            state.busy = false;
-            emit("status", getPublicStatus());
+            session.busy = false;
+            emit(session, "status", getPublicStatus(session));
         }
         return;
     }
 
     if (req.method === "POST" && pathname === "/api/search") {
-        if (!state.connected || !state.page) {
+        if (!session.connected || !session.page) {
             sendJson(res, 401, { ok: false, error: "Connect to SSN LMS first." });
             return;
         }
-        if (state.busy) {
+        if (session.busy) {
             sendJson(res, 409, { ok: false, error: "Another operation is running." });
             return;
         }
-        state.busy = true;
-        emit("status", getPublicStatus());
+        session.busy = true;
+        emit(session, "status", getPublicStatus(session));
         try {
             const body = await readJsonBody(req);
-            const courses = await searchCourses(state.page, body.courseName, {
-                onLog: (msg) => log(msg),
+            const courses = await searchCourses(session.page, body.courseName, {
+                onLog: (msg) => log(session, msg),
             });
             sendJson(res, 200, { ok: true, courses });
         } catch (error) {
-            log(`Search failed: ${error.message}`, "error");
+            log(session, `Search failed: ${error.message}`, "error");
             sendJson(res, 400, { ok: false, error: error.message });
         } finally {
-            state.busy = false;
-            emit("status", getPublicStatus());
+            session.busy = false;
+            emit(session, "status", getPublicStatus(session));
         }
         return;
     }
 
     if (req.method === "POST" && pathname === "/api/scan") {
-        if (!state.connected || !state.page) {
+        if (!session.connected || !session.page) {
             sendJson(res, 401, { ok: false, error: "Connect to SSN LMS first." });
             return;
         }
-        if (state.busy) {
+        if (session.busy) {
             sendJson(res, 409, { ok: false, error: "Another operation is running." });
             return;
         }
-        state.busy = true;
-        emit("status", getPublicStatus());
+        session.busy = true;
+        emit(session, "status", getPublicStatus(session));
         try {
             const body = await readJsonBody(req);
             const courseName = String(body.courseName || "").trim();
             const courseUrl = String(body.courseUrl || "").trim();
-            const saveDir = String(body.saveDir || "").trim();
+            const saveDir = getEffectiveSaveDir(session, body.saveDir);
 
             if (!courseName || !courseUrl) {
                 throw new Error("Course name and URL are required.");
             }
 
-            log(`Opening course: ${courseName}`);
-            await state.page.goto(courseUrl, {
+            log(session, `Opening course: ${courseName}`);
+            await session.page.goto(courseUrl, {
                 waitUntil: "domcontentloaded",
                 timeout: 20000,
             });
-            await state.page
+            await session.page
                 .locator('li.section, section.course-section, [data-for="section"], #region-main')
                 .first()
                 .waitFor({ state: "attached", timeout: 8000 })
                 .catch(() => {});
 
-            const scanResult = await scanCourseSections(state.page, courseName, { saveDir });
-            state.currentCourse = {
+            const scanResult = await scanCourseSections(session.page, courseName, { saveDir });
+            session.currentCourse = {
                 name: courseName,
-                url: state.page.url(),
-                folderPath: scanResult.courseFolder,
+                url: session.page.url(),
+                folderPath: IS_PROD ? "Session temp storage (download as ZIP)" : scanResult.courseFolder,
             };
-            state.scannedSections = scanResult.sections;
-
-            log(
-                scanResult.folderExists
-                    ? `Checked existing folder: ${scanResult.courseFolder}`
-                    : `No folder created yet. Will save to: ${scanResult.courseFolder}`
-            );
+            session.scannedSections = scanResult.sections;
 
             const summary = scanResult.sections.map((s) => ({
                 index: s.index,
@@ -437,6 +562,7 @@ async function handleApi(req, res, url) {
                 0
             );
             log(
+                session,
                 `Found ${totalDocs} document(s) across ${summary.length} section(s) (${localDocs} already downloaded).`,
                 "success"
             );
@@ -444,50 +570,50 @@ async function handleApi(req, res, url) {
             const otherEntries = Object.entries(scanResult.otherActivityCounts || {});
             if (otherEntries.length > 0) {
                 const details = otherEntries.map(([k, v]) => `${k}: ${v}`).join(", ");
-                log(`Other links detected (not downloaded): ${details}`, "warn");
+                log(session, `Other links detected (not downloaded): ${details}`, "warn");
             }
 
             sendJson(res, 200, {
                 ok: true,
-                course: state.currentCourse,
+                course: session.currentCourse,
                 folderExists: scanResult.folderExists,
                 sections: summary,
             });
         } catch (error) {
-            log(`Scan failed: ${error.message}`, "error");
+            log(session, `Scan failed: ${error.message}`, "error");
             sendJson(res, 400, { ok: false, error: error.message });
         } finally {
-            state.busy = false;
-            emit("status", getPublicStatus());
+            session.busy = false;
+            emit(session, "status", getPublicStatus(session));
         }
         return;
     }
 
     if (req.method === "POST" && pathname === "/api/download") {
-        if (!state.connected || !state.page) {
+        if (!session.connected || !session.page) {
             sendJson(res, 401, { ok: false, error: "Connect to SSN LMS first." });
             return;
         }
-        if (state.busy) {
+        if (session.busy) {
             sendJson(res, 409, { ok: false, error: "Another operation is running." });
             return;
         }
-        state.busy = true;
-        emit("status", getPublicStatus());
+        session.busy = true;
+        emit(session, "status", getPublicStatus(session));
         try {
             const body = await readJsonBody(req);
             const courseName = String(
-                body.courseName || state.currentCourse?.name || ""
+                body.courseName || session.currentCourse?.name || ""
             ).trim();
             const courseUrl = String(
-                body.courseUrl || state.currentCourse?.url || ""
+                body.courseUrl || session.currentCourse?.url || ""
             ).trim();
             const selectedDocIds = Array.isArray(body.selectedDocIds)
                 ? body.selectedDocIds.map(String)
                 : null;
-            const saveDir = String(body.saveDir || "").trim();
+            const saveDir = getEffectiveSaveDir(session, body.saveDir);
             const pdfOnly = body.pdfOnly !== false;
-            const makeZip = body.createZip !== false;
+            const makeZip = IS_PROD ? true : body.createZip !== false;
 
             if (!courseName || !courseUrl) {
                 throw new Error("Select a course before downloading.");
@@ -498,38 +624,38 @@ async function handleApi(req, res, url) {
             }
 
             const usePreScanned =
-                state.currentCourse &&
-                state.currentCourse.url === courseUrl &&
-                Array.isArray(state.scannedSections);
+                session.currentCourse &&
+                session.currentCourse.url === courseUrl &&
+                Array.isArray(session.scannedSections);
 
             if (!usePreScanned) {
-                await state.page.goto(courseUrl, { waitUntil: "domcontentloaded" });
-                await state.page.waitForTimeout(1000);
+                await session.page.goto(courseUrl, { waitUntil: "domcontentloaded" });
+                await session.page.waitForTimeout(800);
             }
 
-            const result = await downloadCourseMaterials(state.page, courseName, {
+            const result = await downloadCourseMaterials(session.page, courseName, {
                 selectedDocIds,
                 saveDir,
                 pdfOnly,
-                sections: usePreScanned ? state.scannedSections : null,
-                onLog: (msg) => log(msg),
-                onProgress: (progress) => emit("progress", progress),
+                sections: usePreScanned ? session.scannedSections : null,
+                onLog: (msg) => log(session, msg),
+                onProgress: (progress) => emit(session, "progress", progress),
             });
 
             let archive = null;
             if (makeZip && result.filesDownloaded > 0) {
                 const zipFilename = `${sanitizeName(courseName)}.zip`;
                 const zipPath = path.join(result.saveRoot, zipFilename);
-                log(`Creating archive: ${zipPath}...`);
+                log(session, `Creating archive: ${zipFilename}...`);
                 const zipInfo = await createZipArchive(result.downloadRoot, zipPath);
-                state.archivePaths.set(zipInfo.filename, zipInfo.zipPath);
+                session.archivePaths.set(zipInfo.filename, zipInfo.zipPath);
                 archive = {
                     filename: zipInfo.filename,
-                    path: zipInfo.zipPath,
+                    path: IS_PROD ? undefined : zipInfo.zipPath,
                     sizeBytes: zipInfo.sizeBytes,
                     downloadUrl: `/api/archives/${encodeURIComponent(zipInfo.filename)}`,
                 };
-                log(`Archive saved to: ${zipInfo.zipPath}`, "success");
+                log(session, `Archive ready: ${zipInfo.filename}`, "success");
             }
 
             sendJson(res, 200, {
@@ -539,17 +665,17 @@ async function handleApi(req, res, url) {
                     filesDownloaded: result.filesDownloaded,
                     filesSkipped: result.filesSkipped,
                     filesFailed: result.filesFailed,
-                    downloadRoot: result.downloadRoot,
+                    downloadRoot: IS_PROD ? "Ready in Downloads tab" : result.downloadRoot,
                 },
                 archive,
-                archives: listRecentArchives(),
+                archives: listSessionArchives(session),
             });
         } catch (error) {
-            log(`Download failed: ${error.message}`, "error");
+            log(session, `Download failed: ${error.message}`, "error");
             sendJson(res, 400, { ok: false, error: error.message });
         } finally {
-            state.busy = false;
-            emit("status", getPublicStatus());
+            session.busy = false;
+            emit(session, "status", getPublicStatus(session));
         }
         return;
     }
@@ -580,14 +706,21 @@ server.on("error", (err) => {
 
 server.listen(PORT, HOST, () => {
     console.log(`\n========================================`);
-    console.log(`  COURSE GOBLIN DASHBOARD`);
+    console.log(`  SSN COURSE PORTAL (Multi-User)`);
     console.log(`  http://localhost:${PORT}`);
+    console.log(`  Max concurrent sessions: ${MAX_SESSIONS}`);
     console.log(`========================================\n`);
 });
 
 async function shutdown() {
     console.log("\nShutting down...");
-    await closeSession();
+    clearInterval(cleanupTimer);
+    for (const session of sessions.values()) {
+        await closeSession(session, { removeFiles: true });
+    }
+    if (sharedBrowser) {
+        await sharedBrowser.close().catch(() => {});
+    }
     server.close(() => process.exit(0));
 }
 

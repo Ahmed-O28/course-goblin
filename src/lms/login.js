@@ -17,11 +17,17 @@ function askQuestion(question) {
     });
 }
 
+/**
+ * Log into SSN LMS.
+ * Pass an existing Playwright `browser` to reuse a shared Chromium process
+ * with an isolated incognito-like BrowserContext per user.
+ */
 async function loginToLms(options = {}) {
     const {
         digitalId: providedId,
         password: providedPassword,
         headless = false,
+        browser: sharedBrowser = null,
         onLog = console.log,
     } = options;
 
@@ -32,10 +38,12 @@ async function loginToLms(options = {}) {
         throw new Error("SSN Digital ID and password are required.");
     }
 
-    onLog("Launching browser...");
-    const browser = await chromium.launch({
-        headless,
-    });
+    const ownsBrowser = !sharedBrowser;
+    if (ownsBrowser) {
+        onLog("Launching browser...");
+    }
+
+    const browser = sharedBrowser || (await chromium.launch({ headless }));
 
     const context = await browser.newContext({
         viewport: { width: 1280, height: 800 },
@@ -140,10 +148,15 @@ async function loginToLms(options = {}) {
 
         return {
             browser,
+            context,
             page,
+            ownsBrowser,
         };
     } catch (error) {
-        await browser.close().catch(() => {});
+        await context.close().catch(() => {});
+        if (ownsBrowser) {
+            await browser.close().catch(() => {});
+        }
         throw error;
     }
 }
