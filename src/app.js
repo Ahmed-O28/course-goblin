@@ -106,6 +106,8 @@ function createSessionObject(sid) {
         busy: false,
         currentCourse: null,
         scannedSections: null,
+        cachedAllCourses: null,
+        cachedMoodleCategories: new Map(),
         tempDir: path.join(SESSIONS_ROOT_DIR, sid),
         archivePaths: new Map(),
         logs: [],
@@ -215,6 +217,8 @@ async function closeSession(session, { removeFiles = false } = {}) {
     session.userId = null;
     session.currentCourse = null;
     session.scannedSections = null;
+    session.cachedAllCourses = null;
+    session.cachedMoodleCategories.clear();
 
     if (removeFiles) {
         session.archivePaths.clear();
@@ -464,9 +468,24 @@ async function handleApi(req, res, url) {
         try {
             const body = await readJsonBody(req);
             const category = String(body.category || "all").trim();
+            const forceRefresh = Boolean(body.forceRefresh);
+            if (forceRefresh) {
+                session.cachedAllCourses = null;
+                session.cachedMoodleCategories.clear();
+            }
+
+            const cacheKey = category.toLowerCase();
+            if (!forceRefresh && session.cachedMoodleCategories.has(cacheKey)) {
+                const cached = session.cachedMoodleCategories.get(cacheKey);
+                log(session, `Loaded ${cached.length} cached "${category}" course(s).`);
+                sendJson(res, 200, { ok: true, category, courses: cached });
+                return;
+            }
+
             const courses = await listCoursesByCategory(session.page, category, {
                 onLog: (msg) => log(session, msg),
             });
+            session.cachedMoodleCategories.set(cacheKey, courses);
             sendJson(res, 200, { ok: true, category, courses });
         } catch (error) {
             log(session, `Failed to load courses: ${error.message}`, "error");

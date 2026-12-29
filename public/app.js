@@ -308,7 +308,13 @@ function renderCourses() {
         }
         card.appendChild(title);
         card.appendChild(meta);
-        card.addEventListener("click", () => selectCourse(course));
+        card.addEventListener("click", () => {
+            if (appState.busy) {
+                showToast("Please wait for the current action to finish...");
+                return;
+            }
+            selectCourse(course);
+        });
         el.courseGrid.appendChild(card);
     });
 }
@@ -421,7 +427,7 @@ async function apiPost(url, body = {}) {
     return data;
 }
 
-async function loadCourses(category) {
+async function loadCourses(category, forceRefresh = false) {
     appState.activeCategory = category;
     el.categoryBtns.forEach((btn) => {
         btn.classList.toggle("active", btn.dataset.category === category);
@@ -431,7 +437,7 @@ async function loadCourses(category) {
     el.coursesStatusMsg.classList.remove("hidden");
 
     try {
-        const data = await apiPost("/api/courses", { category });
+        const data = await apiPost("/api/courses", { category, forceRefresh });
         appState.courses = data.courses || [];
         el.coursesStatusMsg.classList.add("hidden");
         renderCourses();
@@ -541,7 +547,7 @@ el.courseFilter.addEventListener("input", renderCourses);
 
 el.refreshCoursesBtn.addEventListener("click", () => {
     if (!appState.connected || appState.busy) return;
-    loadCourses(appState.activeCategory);
+    loadCourses(appState.activeCategory, true);
 });
 
 el.selectAllBtn.addEventListener("click", () => {
