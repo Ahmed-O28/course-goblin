@@ -8,6 +8,42 @@ const CATEGORY_MAP = {
     past: { value: "past", label: "Past" },
 };
 
+/**
+ * Current active CSE courses.
+ * For CSE, only courses matching these keywords appear under "In progress";
+ * all other CSE courses are placed under "Past".
+ * Add up to 2 more course names here whenever they are added for the semester.
+ * Courses from other departments always use Moodle's normal categories.
+ */
+const CSE_IN_PROGRESS_KEYWORDS = [
+    "compiler design",
+    "computer graphics",
+    "arm microcontroller",
+    "arm micro controller",
+    "linux kernel",
+];
+
+// Courses to always show under "Past" instead of "In progress".
+const FORCE_PAST_KEYWORDS = [
+    "biomedical",
+    "total quality",
+];
+
+function isForcedPast(courseName) {
+    const lowered = String(courseName || "").toLowerCase();
+    return FORCE_PAST_KEYWORDS.some((keyword) => lowered.includes(keyword));
+}
+
+function isCseCourse(courseName) {
+    const name = String(courseName || "");
+    return /\bCSE[A-Z]?\b/i.test(name) || /^UCS\d{4}/i.test(name.trim());
+}
+
+function isCurrentCseCourse(courseName) {
+    const lowered = String(courseName || "").toLowerCase();
+    return CSE_IN_PROGRESS_KEYWORDS.some((keyword) => lowered.includes(keyword));
+}
+
 function askQuestion(question) {
     return new Promise((resolve) => {
         const rl = readline.createInterface({
@@ -76,14 +112,9 @@ async function extractVisibleCourses(page, filterText = "") {
 }
 
 /**
- * Switch Moodle's Course overview dropdown to All, In progress, or Past
- * and return all available courses in that category.
+ * Fetch raw courses from a single Moodle grouping ("all" | "inprogress" | "past").
  */
-async function listCoursesByCategory(page, category = "all", options = {}) {
-    const { onLog = console.log } = options;
-    const key = String(category || "all").toLowerCase().replace(/\s+/g, "");
-    const target = CATEGORY_MAP[key] || CATEGORY_MAP.all;
-
+async function fetchMoodleCategory(page, target) {
     await openMyCourses(page);
 
     // Clear any leftover search text so all courses in the category appear.
@@ -92,15 +123,12 @@ async function listCoursesByCategory(page, category = "all", options = {}) {
         await searchBox.fill("");
     }
 
-    onLog(`Loading "${target.label}" courses...`);
-
     // Click the Moodle grouping dropdown (e.g. "All", "In progress", "Past").
     const dropdownBtn = page.locator("#groupingdropdown").first();
     if (await dropdownBtn.count()) {
         await dropdownBtn.click({ force: true });
         await page.waitForTimeout(250);
 
-        // Moodle uses data-filter="grouping" data-value="all" | "inprogress" | "past".
         let option = page
             .locator(`[data-filter="grouping"][data-value="${target.value}"]`)
             .first();
@@ -118,11 +146,9 @@ async function listCoursesByCategory(page, category = "all", options = {}) {
             if (visible) {
                 await option.click();
             } else {
-                // Trigger click directly if Bootstrap menu animation/state kept it hidden.
                 await option.evaluate((node) => node.click());
             }
 
-            // Wait for Moodle's AJAX course list to finish refreshing.
             await page
                 .locator('[data-region="courses-view"] a[href*="/course/view.php"], .course-info-container a[href*="/course/view.php"]')
                 .first()
@@ -130,8 +156,6 @@ async function listCoursesByCategory(page, category = "all", options = {}) {
                 .catch(() => {});
             await page.waitForTimeout(800);
         }
-    } else {
-        onLog("Category dropdown not found; showing currently visible courses.");
     }
 
     // Try switching Moodle's "Show X per page" dropdown to "All" if present.
@@ -160,7 +184,6 @@ async function listCoursesByCategory(page, category = "all", options = {}) {
             }
         }
 
-        // Check if Moodle has an enabled "Next" pagination button.
         const nextBtn = page
             .locator(
                 '[data-region="paging-bar"] [data-control="next"]:not(.disabled) a, ' +
@@ -173,7 +196,6 @@ async function listCoursesByCategory(page, category = "all", options = {}) {
             break;
         }
 
-        // Stop if we're already seeing duplicate pages or the button is disabled.
         const isDisabled = await nextBtn.evaluate((el) => {
             const parent = el.closest("li, .page-item");
             return (
@@ -191,9 +213,70 @@ async function listCoursesByCategory(page, category = "all", options = {}) {
         await page.waitForTimeout(800);
     }
 
-    const courses = Array.from(courseMap.values());
-    onLog(`Found ${courses.length} course(s) in "${target.label}".`);
+    let courses = Array.from(courseMap.values());
+
+    if (courses.length === 0) {
+        await page.waitForTimeout(1500);
+        courses = await extractVisibleCourses(page);
+    }
+
     return courses;
+}
+
+/**
+ * Switch Moodle's Course overview dropdown to All, In progress, or Past.
+ * Applies the CSE current-semester rule while leaving other departments untouched.
+ */
+async function listCoursesByCategory(page, category = "all", options = {}) {
+    const { onLog = console.log } = options;
+    const key = String(category || "all").toLowerCase().replace(/\s+/g, "");
+    const target = CATEGORY_MAP[key] || CATEGORY_MAP.all;
+
+    onLog(`Loading "${target.label}" courses...`);
+
+    if (target.value === "all") {
+        const courses = await fetchMoodleCategory(page, CATEGORY_MAP.all);
+        onLog(`Found ${courses.length} course(s) in "All".`);
+        return courses;
+    }
+
+    const moodleCourses = await fetchMoodleCategory(page, target);
+    const allCourses = await fetchMoodleCategory(page, CATEGORY_MAP.all);
+
+    const hasCseCourses = allCourses.some((c) => isCseCourse(c.name));
+    if (!hasCseCourses) {
+        onLog(`Found ${moodleCourses.length} course(s) in "${target.label}".`);
+        return moodleCourses;
+    }
+
+    // Keep non-CSE courses as Moodle categorized them, except courses explicitly marked as past.
+    const nonCseFromMoodle = moodleCourses.filter((c) => {
+        if (isCseCourse(c.name)) return false;
+        if (target.value === "inprogress" && isForcedPast(c.name)) return false;
+        return true;
+    });
+
+    const forcedPastExtra =
+        target.value === "past"
+            ? allCourses.filter((c) => !isCseCourse(c.name) && isForcedPast(c.name))
+            : [];
+
+    // Apply CSE rule: only the active semester list is "In progress"; all other CSE courses are "Past".
+    const cseFiltered = allCourses.filter((c) => {
+        if (!isCseCourse(c.name)) return false;
+        return target.value === "inprogress"
+            ? isCurrentCseCourse(c.name)
+            : !isCurrentCseCourse(c.name);
+    });
+
+    const merged = new Map();
+    for (const c of [...cseFiltered, ...nonCseFromMoodle, ...forcedPastExtra]) {
+        if (!merged.has(c.url)) merged.set(c.url, c);
+    }
+
+    const result = Array.from(merged.values());
+    onLog(`Found ${result.length} course(s) in "${target.label}".`);
+    return result;
 }
 
 /**

@@ -3,21 +3,69 @@
 <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>SSN Course Portal — Modern LMS</title>
+    <title>SSN // Course Portal</title>
     <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
+    <!-- Warped Electric Blue Wireframe Grid Background (inspired by reference) -->
+    <div class="warp-bg" aria-hidden="true">
+        <svg viewBox="0 0 1200 800" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg">
+            <g fill="none" stroke="#1934b8" stroke-width="1.2" opacity="0.72">
+                <!-- Warped vertical grid lines -->
+                <path d="M 60,-20 C 30,180 95,380 50,580 C 25,690 70,760 55,830" />
+                <path d="M 150,-20 C 120,170 185,360 140,560 C 115,680 165,760 145,830" />
+                <path d="M 240,-20 C 210,160 278,340 232,540 C 205,670 258,760 238,830" />
+                <path d="M 330,-20 C 300,150 370,330 322,530 C 295,660 350,760 330,830" />
+                <path d="M 420,-20 C 392,165 458,345 415,545 C 388,675 442,760 422,830" />
+                <path d="M 510,-20 C 482,180 548,360 505,560 C 480,685 535,760 515,830" />
+                <path d="M 600,-20 C 572,190 638,370 595,570 C 570,690 625,760 605,830" />
+                <path d="M 690,-20 C 662,175 728,355 685,555 C 660,680 715,760 695,830" />
+                <path d="M 780,-20 C 752,160 818,340 775,540 C 750,670 805,760 785,830" />
+                <path d="M 870,-20 C 842,150 908,330 865,530 C 840,660 895,760 875,830" />
+                <path d="M 960,-20 C 932,165 998,345 955,545 C 930,675 985,760 965,830" />
+                <path d="M 1050,-20 C 1022,180 1088,360 1045,560 C 1020,685 1075,760 1055,830" />
+                <path d="M 1140,-20 C 1112,170 1178,350 1135,550 C 1110,680 1165,760 1145,830" />
+
+                <!-- Warped horizontal grid lines -->
+                <path d="M -20,70 C 180,40 380,105 580,62 C 780,20 980,95 1220,58" />
+                <path d="M -20,160 C 190,128 390,192 590,150 C 790,110 990,185 1220,148" />
+                <path d="M -20,250 C 185,218 385,282 585,240 C 785,200 985,272 1220,238" />
+                <path d="M -20,340 C 195,308 395,375 595,332 C 795,290 995,365 1220,328" />
+                <path d="M -20,430 C 180,398 380,462 580,420 C 780,378 980,455 1220,418" />
+                <path d="M -20,520 C 190,488 390,552 590,510 C 790,468 990,545 1220,508" />
+                <path d="M -20,610 C 185,578 385,645 585,602 C 785,560 985,635 1220,598" />
+                <path d="M -20,700 C 195,668 395,735 595,692 C 795,650 995,725 1220,688" />
+                <path d="M -20,780 C 180,748 380,810 580,770 C 780,730 980,800 1220,768" />
+            </g>
+        </svg>
+    </div>
+
     <!-- SIGN-IN VIEW (Shown when offline) -->
     <section id="authView" class="auth-shell">
         <div class="auth-card">
-            <div class="auth-brand">
-                <div class="ssn-wordmark">SSN</div>
-                <span class="brand-divider"></span>
-                <span class="brand-sub">Course Portal</span>
+            <div class="auth-logo-wrap">
+                <!-- Iconic SSN Slanted Geometric Wordmark -->
+                <svg class="ssn-svg-logo" viewBox="0 0 180 54" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="SSN">
+                    <text
+                        x="90"
+                        y="44"
+                        text-anchor="middle"
+                        font-family="Arial Black, Impact, sans-serif"
+                        font-size="52"
+                        font-weight="900"
+                        font-style="italic"
+                        letter-spacing="-3"
+                        fill="#ffffff"
+                    >ssn</text>
+                </svg>
+                <span class="portal-tag">LMS // COURSE PORTAL</span>
             </div>
-            <h1>Welcome back</h1>
+
+            <div class="hero-strike-title">
+                <h1>SIGN IN</h1>
+            </div>
             <p class="auth-lead">
-                Sign in with your SSN Digital ID to browse courses and download notes, slides, and lab manuals.
+                Enter your SSN Digital ID &amp; password to access courses and download study materials.
             </p>
 
             <div id="loginAlert" class="inline-alert hidden" role="alert"></div>
@@ -29,7 +77,7 @@
                         type="text"
                         id="digitalId"
                         name="digitalId"
-                        placeholder="e.g. name@ssn.edu.in"
+                        placeholder="name@ssn.edu.in"
                         required
                     />
                 </label>
@@ -41,7 +89,7 @@
                             type="password"
                             id="password"
                             name="password"
-                            placeholder="Enter your LMS password"
+                            placeholder="Enter LMS password"
                             required
                         />
                         <button
@@ -49,7 +97,7 @@
                             class="text-toggle"
                             id="togglePassword"
                         >
-                            Show
+                            SHOW
                         </button>
                     </div>
                 </label>
@@ -60,32 +108,45 @@
                 </label>
 
                 <button type="submit" class="btn btn-primary btn-lg btn-block" id="loginBtn">
-                    Sign In to SSN LMS
+                    ENTER PORTAL →
                 </button>
             </form>
 
             <div class="auth-foot">
-                <span id="loginStatusHint">Your password is never saved. It is only used for this session.</span>
+                <span id="loginStatusHint">Session-only login. Credentials are never saved to disk.</span>
             </div>
         </div>
     </section>
 
     <!-- AUTHENTICATED PORTAL VIEW -->
     <div id="portalView" class="portal-shell hidden">
-        <!-- Sticky Modern SSN Navbar -->
+        <!-- Crisp Black Wireframe Top Navbar -->
         <header class="navbar">
             <div class="navbar-inner">
                 <div class="nav-left">
                     <button type="button" class="nav-brand-btn" id="homeNavBtn">
-                        <span class="ssn-wordmark sm">SSN</span>
-                        <span class="nav-brand-title">Course Portal</span>
+                        <svg class="ssn-svg-logo sm" viewBox="0 0 110 38" xmlns="http://www.w3.org/2000/svg" aria-label="SSN">
+                            <text
+                                x="2"
+                                y="31"
+                                font-family="Arial Black, Impact, sans-serif"
+                                font-size="36"
+                                font-weight="900"
+                                font-style="italic"
+                                letter-spacing="-2"
+                                fill="#ffffff"
+                            >ssn</text>
+                        </svg>
+                        <span class="nav-divider">/</span>
+                        <span class="nav-brand-title">LMS</span>
                     </button>
+
                     <nav class="nav-links" aria-label="Primary">
                         <button type="button" class="nav-link active" data-view="courses">
-                            My courses
+                            MY COURSES
                         </button>
                         <button type="button" class="nav-link" data-view="downloads">
-                            Downloads
+                            DOWNLOADS
                             <span class="nav-count" id="navArchiveCount">0</span>
                         </button>
                     </nav>
@@ -97,7 +158,7 @@
                         <span class="user-label" id="userLabel">Student</span>
                     </div>
                     <button type="button" class="btn btn-outline btn-sm" id="logoutBtn">
-                        Sign out
+                        LOGOUT
                     </button>
                 </div>
             </div>
@@ -108,13 +169,13 @@
             <section id="coursesView" class="view-section">
                 <div class="page-head">
                     <div>
-                        <h1 class="page-title">My courses</h1>
+                        <h1 class="page-title">MY COURSES</h1>
                         <p class="page-subtitle">
-                            Open any course to view its study materials and choose what to download.
+                            Pick any course to inspect sections, notes, slides, and lab manuals.
                         </p>
                     </div>
                     <button type="button" class="btn btn-outline btn-sm" id="refreshCoursesBtn">
-                        ↻ Refresh
+                        ↻ REFRESH
                     </button>
                 </div>
 
@@ -132,15 +193,15 @@
                     </div>
 
                     <div class="search-wrap">
-                        <span class="search-icon" aria-hidden="true">⌕</span>
+                        <span class="search-icon" aria-hidden="true">/</span>
                         <input
                             type="text"
                             id="courseFilter"
-                            placeholder="Search your courses..."
+                            placeholder="Filter courses by name or code..."
                         />
                     </div>
 
-                    <span class="result-pill" id="courseCountPill">0 courses</span>
+                    <span class="result-pill" id="courseCountPill">0 COURSES</span>
                 </div>
 
                 <div id="coursesStatusMsg" class="info-banner hidden"></div>
@@ -150,26 +211,24 @@
             <!-- VIEW 2: COURSE DETAIL & DOCUMENTS -->
             <section id="courseDetailView" class="view-section hidden">
                 <button type="button" class="back-btn" id="backToCoursesBtn">
-                    ← Back to My courses
+                    ← BACK TO COURSES
                 </button>
 
                 <div class="course-hero" id="courseHero">
-                    <div class="course-hero-badge" id="heroBadge">CS</div>
                     <div class="course-hero-info">
                         <h1 id="selectedCourseName">Course Name</h1>
                         <p id="selectedCourseMeta" class="course-hero-meta"></p>
                     </div>
                 </div>
 
-                <!-- Download Preferences Card -->
                 <div class="card action-card">
                     <div class="save-location-row">
                         <label class="field flex-1">
-                            <span>Where should downloaded files &amp; ZIP be saved?</span>
+                            <span>Save Location (Folder Path for Files &amp; ZIP)</span>
                             <input
                                 type="text"
                                 id="saveDir"
-                                placeholder="Leave empty to use ./downloads (or enter a path like ~/Documents/SSN)"
+                                placeholder="Leave empty for ./downloads (e.g. ~/Documents/SSN)"
                             />
                         </label>
                     </div>
@@ -185,22 +244,21 @@
                         <div class="download-controls">
                             <label class="check-label">
                                 <input type="checkbox" id="pdfOnly" checked />
-                                <span>PDF files only</span>
+                                <span>PDF only</span>
                             </label>
                             <label class="check-label">
                                 <input type="checkbox" id="createZip" checked />
                                 <span>Save as ZIP</span>
                             </label>
                             <button type="button" class="btn btn-primary" id="downloadBtn" disabled>
-                                Download selected
+                                DOWNLOAD SELECTED
                             </button>
                         </div>
                     </div>
 
-                    <!-- Inline Progress Bar (shown during/after download) -->
                     <div id="downloadProgressWrap" class="progress-wrap hidden">
                         <div class="progress-head">
-                            <span id="progressLabel">Preparing download...</span>
+                            <span id="progressLabel">Preparing...</span>
                             <span id="progressStats" class="progress-stats"></span>
                         </div>
                         <div class="progress-track">
@@ -218,27 +276,27 @@
             <section id="downloadsView" class="view-section hidden">
                 <div class="page-head">
                     <div>
-                        <h1 class="page-title">Downloads &amp; activity</h1>
+                        <h1 class="page-title">DOWNLOADS</h1>
                         <p class="page-subtitle">
-                            ZIP archives generated from your courses and a live log of recent actions.
+                            Generated ZIP archives and live activity feed.
                         </p>
                     </div>
                 </div>
 
                 <div class="card">
                     <div class="card-head">
-                        <h2>Ready ZIP archives</h2>
+                        <h2>READY ZIP ARCHIVES</h2>
                         <span class="muted-count" id="archiveCount">0</span>
                     </div>
                     <div id="archiveList" class="archive-list empty-note">
-                        No ZIP archives created yet. Open a course and download files to generate one.
+                        No ZIP archives yet. Open a course and download files to generate one.
                     </div>
                 </div>
 
                 <div class="card">
                     <div class="card-head">
-                        <h2>Recent activity</h2>
-                        <button type="button" class="text-btn" id="clearLogBtn">Clear</button>
+                        <h2>ACTIVITY LOG</h2>
+                        <button type="button" class="text-btn" id="clearLogBtn">CLEAR</button>
                     </div>
                     <div id="logConsole" class="activity-log"></div>
                 </div>

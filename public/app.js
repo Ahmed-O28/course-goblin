@@ -29,7 +29,6 @@ const el = {
     courseGrid: document.getElementById("courseGrid"),
 
     backToCoursesBtn: document.getElementById("backToCoursesBtn"),
-    heroBadge: document.getElementById("heroBadge"),
     selectedCourseName: document.getElementById("selectedCourseName"),
     selectedCourseMeta: document.getElementById("selectedCourseMeta"),
     saveDir: document.getElementById("saveDir"),
@@ -198,7 +197,7 @@ function applyStatus(status) {
     }
 
     el.loginBtn.disabled = appState.busy;
-    el.loginBtn.textContent = appState.busy ? "Signing in..." : "Sign In to SSN LMS";
+    el.loginBtn.textContent = appState.busy ? "CONNECTING..." : "ENTER PORTAL →";
     el.refreshCoursesBtn.disabled = appState.busy;
     el.categoryBtns.forEach((btn) => {
         btn.disabled = appState.busy;
@@ -280,11 +279,6 @@ function renderCourses() {
         const top = document.createElement("div");
         top.className = "course-card-top";
 
-        const tile = document.createElement("div");
-        tile.className = `course-tile ${TILE_CLASSES[idx % TILE_CLASSES.length]}`;
-        tile.textContent = getInitials(parsed.title);
-        top.appendChild(tile);
-
         if (parsed.code) {
             const codePill = document.createElement("span");
             codePill.className = "course-code-pill";
@@ -309,7 +303,9 @@ function renderCourses() {
         meta.appendChild(dept);
         meta.appendChild(open);
 
-        card.appendChild(top);
+        if (parsed.code) {
+            card.appendChild(top);
+        }
         card.appendChild(title);
         card.appendChild(meta);
         card.addEventListener("click", () => selectCourse(course));
@@ -448,7 +444,6 @@ async function selectCourse(course) {
     appState.selectedCourse = course;
     const parsed = parseCourseName(course.name);
 
-    el.heroBadge.textContent = getInitials(parsed.title);
     el.selectedCourseName.textContent = parsed.title;
     el.selectedCourseMeta.textContent = [parsed.code, parsed.meta]
         .filter(Boolean)
