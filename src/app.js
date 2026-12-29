@@ -15,7 +15,7 @@ const {
 const { createZipArchive } = require("./archive/zipCreator");
 
 const PORT = Number(process.env.PORT) || 3000;
-const HOST = "127.0.0.1";
+const HOST = process.env.HOST || "0.0.0.0";
 const PUBLIC_DIR = path.join(process.cwd(), "public");
 const DOWNLOADS_DIR = path.join(process.cwd(), "downloads");
 
