@@ -63,15 +63,23 @@ function askQuestion(question) {
  */
 async function openMyCourses(page) {
     if (!page.url().includes("/my/courses.php")) {
-        await page.goto(MY_COURSES_URL, {
-            waitUntil: "domcontentloaded",
-            timeout: 20000,
-        });
+        try {
+            await page.goto(MY_COURSES_URL, {
+                waitUntil: "domcontentloaded",
+                timeout: 45000,
+            });
+        } catch {
+            // Retry once if Render/Moodle was briefly slow.
+            await page.goto(MY_COURSES_URL, {
+                waitUntil: "commit",
+                timeout: 45000,
+            });
+        }
     }
     await page
         .locator('[data-region="courses-view"], #groupingdropdown, a[href*="/course/view.php"]')
         .first()
-        .waitFor({ state: "attached", timeout: 10000 })
+        .waitFor({ state: "attached", timeout: 15000 })
         .catch(() => {});
 }
 

@@ -431,8 +431,8 @@ async function handleApi(req, res, url) {
             log(session, "Opening My Courses...");
             await session.page.goto(MY_COURSES_URL, {
                 waitUntil: "domcontentloaded",
-                timeout: 20000,
-            });
+                timeout: 45000,
+            }).catch(() => {});
 
             log(session, "Ready.", "success");
             sendJson(res, 200, { ok: true, ...getPublicStatus(session) });
