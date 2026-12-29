@@ -7,7 +7,6 @@ const el = {
     loginStatusHint: document.getElementById("loginStatusHint"),
     digitalId: document.getElementById("digitalId"),
     password: document.getElementById("password"),
-    showBrowser: document.getElementById("showBrowser"),
     togglePassword: document.getElementById("togglePassword"),
 
     homeNavBtn: document.getElementById("homeNavBtn"),
@@ -502,7 +501,7 @@ el.loginForm.addEventListener("submit", async (event) => {
         const status = await apiPost("/api/login", {
             digitalId: el.digitalId.value.trim(),
             password: el.password.value,
-            showBrowser: el.showBrowser.checked,
+            showBrowser: false,
         });
         applyStatus(status);
         switchView("courses");
