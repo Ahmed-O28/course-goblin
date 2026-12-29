@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SSN Course Portal — Modern LMS</title>
+    <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+    <!-- SIGN-IN VIEW (Shown when offline) -->
+    <section id="authView" class="auth-shell">
+        <div class="auth-card">
+            <div class="auth-brand">
+                <div class="ssn-wordmark">SSN</div>
+                <span class="brand-divider"></span>
+                <span class="brand-sub">Course Portal</span>
+            </div>
+            <h1>Welcome back</h1>
+            <p class="auth-lead">
+                Sign in with your SSN Digital ID to browse courses and download notes, slides, and lab manuals.
+            </p>
+
+            <div id="loginAlert" class="inline-alert hidden" role="alert"></div>
+
+            <form id="loginForm" class="auth-form" autocomplete="off">
+                <label class="field">
+                    <span>SSN Digital ID / Email</span>
+                    <input
+                        type="text"
+                        id="digitalId"
+                        name="digitalId"
+                        placeholder="e.g. name@ssn.edu.in"
+                        required
+                    />
+                </label>
+
+                <label class="field">
+                    <span>Password</span>
+                    <div class="password-wrap">
+                        <input
+                            type="password"
+                            id="password"
+                            name="password"
+                            placeholder="Enter your LMS password"
+                            required
+                        />
+                        <button
+                            type="button"
+                            class="text-toggle"
+                            id="togglePassword"
+                        >
+                            Show
+                        </button>
+                    </div>
+                </label>
+
+                <label class="check-label muted-check">
+                    <input type="checkbox" id="showBrowser" />
+                    <span>Show browser window while connecting</span>
+                </label>
+
+                <button type="submit" class="btn btn-primary btn-lg btn-block" id="loginBtn">
+                    Sign In to SSN LMS
+                </button>
+            </form>
+
+            <div class="auth-foot">
+                <span id="loginStatusHint">Your password is never saved. It is only used for this session.</span>
+            </div>
+        </div>
+    </section>
+
+    <!-- AUTHENTICATED PORTAL VIEW -->
+    <div id="portalView" class="portal-shell hidden">
+        <!-- Sticky Modern SSN Navbar -->
+        <header class="navbar">
+            <div class="navbar-inner">
+                <div class="nav-left">
+                    <button type="button" class="nav-brand-btn" id="homeNavBtn">
+                        <span class="ssn-wordmark sm">SSN</span>
+                        <span class="nav-brand-title">Course Portal</span>
+                    </button>
+                    <nav class="nav-links" aria-label="Primary">
+                        <button type="button" class="nav-link active" data-view="courses">
+                            My courses
+                        </button>
+                        <button type="button" class="nav-link" data-view="downloads">
+                            Downloads
+                            <span class="nav-count" id="navArchiveCount">0</span>
+                        </button>
+                    </nav>
+                </div>
+
+                <div class="nav-right">
+                    <div class="user-chip" id="userChip">
+                        <span class="avatar" id="userAvatar">SS</span>
+                        <span class="user-label" id="userLabel">Student</span>
+                    </div>
+                    <button type="button" class="btn btn-outline btn-sm" id="logoutBtn">
+                        Sign out
+                    </button>
+                </div>
+            </div>
+        </header>
+
+        <main class="container">
+            <!-- VIEW 1: MY COURSES -->
+            <section id="coursesView" class="view-section">
+                <div class="page-head">
+                    <div>
+                        <h1 class="page-title">My courses</h1>
+                        <p class="page-subtitle">
+                            Open any course to view its study materials and choose what to download.
+                        </p>
+                    </div>
+                    <button type="button" class="btn btn-outline btn-sm" id="refreshCoursesBtn">
+                        ↻ Refresh
+                    </button>
+                </div>
+
+                <div class="toolbar">
+                    <div class="segmented" role="tablist" aria-label="Course categories">
+                        <button type="button" class="seg-btn active" data-category="inprogress">
+                            In progress
+                        </button>
+                        <button type="button" class="seg-btn" data-category="all">
+                            All
+                        </button>
+                        <button type="button" class="seg-btn" data-category="past">
+                            Past
+                        </button>
+                    </div>
+
+                    <div class="search-wrap">
+                        <span class="search-icon" aria-hidden="true">⌕</span>
+                        <input
+                            type="text"
+                            id="courseFilter"
+                            placeholder="Search your courses..."
+                        />
+                    </div>
+
+                    <span class="result-pill" id="courseCountPill">0 courses</span>
+                </div>
+
+                <div id="coursesStatusMsg" class="info-banner hidden"></div>
+                <div id="courseGrid" class="course-grid"></div>
+            </section>
+
+            <!-- VIEW 2: COURSE DETAIL & DOCUMENTS -->
+            <section id="courseDetailView" class="view-section hidden">
+                <button type="button" class="back-btn" id="backToCoursesBtn">
+                    ← Back to My courses
+                </button>
+
+                <div class="course-hero" id="courseHero">
+                    <div class="course-hero-badge" id="heroBadge">CS</div>
+                    <div class="course-hero-info">
+                        <h1 id="selectedCourseName">Course Name</h1>
+                        <p id="selectedCourseMeta" class="course-hero-meta"></p>
+                    </div>
+                </div>
+
+                <!-- Download Preferences Card -->
+                <div class="card action-card">
+                    <div class="save-location-row">
+                        <label class="field flex-1">
+                            <span>Where should downloaded files &amp; ZIP be saved?</span>
+                            <input
+                                type="text"
+                                id="saveDir"
+                                placeholder="Leave empty to use ./downloads (or enter a path like ~/Documents/SSN)"
+                            />
+                        </label>
+                    </div>
+
+                    <div class="action-bar">
+                        <div class="selection-controls">
+                            <button type="button" class="chip-btn" id="selectAllBtn">Select all</button>
+                            <button type="button" class="chip-btn" id="selectNewBtn">New only</button>
+                            <button type="button" class="chip-btn" id="selectNoneBtn">Clear</button>
+                            <span class="selected-pill" id="selectedCountPill">0 selected</span>
+                        </div>
+
+                        <div class="download-controls">
+                            <label class="check-label">
+                                <input type="checkbox" id="pdfOnly" checked />
+                                <span>PDF files only</span>
+                            </label>
+                            <label class="check-label">
+                                <input type="checkbox" id="createZip" checked />
+                                <span>Save as ZIP</span>
+                            </label>
+                            <button type="button" class="btn btn-primary" id="downloadBtn" disabled>
+                                Download selected
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Inline Progress Bar (shown during/after download) -->
+                    <div id="downloadProgressWrap" class="progress-wrap hidden">
+                        <div class="progress-head">
+                            <span id="progressLabel">Preparing download...</span>
+                            <span id="progressStats" class="progress-stats"></span>
+                        </div>
+                        <div class="progress-track">
+                            <div class="progress-bar" id="progressBar"></div>
+                        </div>
+                    </div>
+
+                    <div id="folderHint" class="folder-hint"></div>
+                </div>
+
+                <div id="documentList" class="sections-container"></div>
+            </section>
+
+            <!-- VIEW 3: DOWNLOADS & ACTIVITY -->
+            <section id="downloadsView" class="view-section hidden">
+                <div class="page-head">
+                    <div>
+                        <h1 class="page-title">Downloads &amp; activity</h1>
+                        <p class="page-subtitle">
+                            ZIP archives generated from your courses and a live log of recent actions.
+                        </p>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <div class="card-head">
+                        <h2>Ready ZIP archives</h2>
+                        <span class="muted-count" id="archiveCount">0</span>
+                    </div>
+                    <div id="archiveList" class="archive-list empty-note">
+                        No ZIP archives created yet. Open a course and download files to generate one.
+                    </div>
+                </div>
+
+                <div class="card">
+                    <div class="card-head">
+                        <h2>Recent activity</h2>
+                        <button type="button" class="text-btn" id="clearLogBtn">Clear</button>
+                    </div>
+                    <div id="logConsole" class="activity-log"></div>
+                </div>
+            </section>
+        </main>
+    </div>
+
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+    <script src="/app.js"></script>
+</body>
+</html>

@@ -181,6 +181,3 @@ async function testCourseSearch() {
 }
 
 testCourseSearch();
-
-//ahamedjaseem2410548@ssn.edu.in
-//Jas123eem456#*#*#*

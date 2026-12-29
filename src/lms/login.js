@@ -17,58 +17,138 @@ function askQuestion(question) {
     });
 }
 
-async function loginToLms() {
-    const digitalId = await askQuestion("SSN Digital ID: ");
-    const password = await askQuestion("SSN Password: ");
+async function loginToLms(options = {}) {
+    const {
+        digitalId: providedId,
+        password: providedPassword,
+        headless = false,
+        onLog = console.log,
+    } = options;
 
+    const digitalId = providedId ?? (await askQuestion("SSN Digital ID: "));
+    const password = providedPassword ?? (await askQuestion("SSN Password: "));
+
+    if (!digitalId || !password) {
+        throw new Error("SSN Digital ID and password are required.");
+    }
+
+    onLog("Launching browser...");
     const browser = await chromium.launch({
-        headless: false,
+        headless,
     });
 
-    const page = await browser.newPage();
-
-    console.log("\nOpening SSN LMS...");
-
-    await page.goto(LMS_LOGIN_URL, {
-        waitUntil: "domcontentloaded",
+    const context = await browser.newContext({
+        viewport: { width: 1280, height: 800 },
+        userAgent:
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
     });
+    const page = await context.newPage();
+    page.setDefaultTimeout(30000);
 
-    await page.locator('input[name="username"]').fill(digitalId);
-    await page.locator('input[name="password"]').fill(password);
+    try {
+        onLog("Opening SSN LMS login page...");
 
-    console.log("✓ Credentials entered.");
+        await page.goto(LMS_LOGIN_URL, {
+            waitUntil: "domcontentloaded",
+            timeout: 30000,
+        });
 
-    await page.locator('button[type="submit"]').click();
+        onLog(`Loaded: ${page.url()} (${await page.title().catch(() => "untitled")})`);
 
-    // Give Moodle time to complete its redirects/session setup.
-    await page.waitForTimeout(5000);
+        const usernameInput = page.locator('input[name="username"]').first();
+        const passwordInput = page.locator('input[name="password"]').first();
 
-    console.log("Current URL:", page.url());
-    console.log("Page title:", await page.title());
-
-    // Check whether Moodle left us on the login page.
-    if (page.url().includes("/login/")) {
-        const pageText = await page.locator("body").innerText();
-
-        if (pageText.toLowerCase().includes("session")) {
+        try {
+            await usernameInput.waitFor({ state: "visible", timeout: 15000 });
+        } catch {
+            const snippet = await page
+                .locator("body")
+                .innerText()
+                .then((t) => t.replace(/\s+/g, " ").trim().slice(0, 220))
+                .catch(() => "");
             throw new Error(
-                "Moodle reported a session problem during login."
+                `Login form not found at ${page.url()} (title: "${await page.title().catch(() => "")}"). Page text: ${snippet || "empty"}`
             );
         }
 
-        throw new Error(
-            "Login did not complete. Moodle is still on the login page."
-        );
+        await usernameInput.fill(digitalId);
+        await passwordInput.fill(password);
+
+        onLog("Credentials entered. Submitting...");
+
+        await page.locator('button[type="submit"]').click();
+
+        // Wait until Moodle either leaves /login/ or shows a login error alert.
+        await Promise.race([
+            page.waitForURL((url) => !url.pathname.includes("/login/"), {
+                timeout: 20000,
+            }),
+            page.locator(".loginerrors, .alert-danger, #loginerrormessage").first().waitFor({
+                state: "visible",
+                timeout: 20000,
+            }),
+        ]).catch(() => {});
+
+        await page.waitForLoadState("domcontentloaded").catch(() => {});
+
+        const currentUrl = page.url();
+        onLog(`Current URL: ${currentUrl}`);
+
+        if (currentUrl.includes("/login/")) {
+            const errorBanner = page.locator(".loginerrors, .alert-danger, #loginerrormessage").first();
+            const errorText = (await errorBanner.count())
+                ? (await errorBanner.innerText()).replace(/\s+/g, " ").trim()
+                : "";
+
+            // Moodle occasionally returns a stale-session warning on the very first submit.
+            if (errorText.toLowerCase().includes("session")) {
+                onLog("Refreshing Moodle session token and retrying once...");
+                await page.locator('input[name="username"]').first().fill(digitalId);
+                await page.locator('input[name="password"]').first().fill(password);
+                await page.locator('button[type="submit"]').click();
+                await page
+                    .waitForURL((url) => !url.pathname.includes("/login/"), { timeout: 15000 })
+                    .catch(() => {});
+                if (!page.url().includes("/login/")) {
+                    onLog(`Current URL: ${page.url()}`);
+                } else {
+                    throw new Error(errorText || "Moodle reported a session problem during login.");
+                }
+            } else if (errorText) {
+                throw new Error(errorText);
+            } else {
+                const pageText = (await page.locator("body").innerText()).toLowerCase();
+                if (pageText.includes("session")) {
+                    throw new Error("Moodle reported a session problem during login.");
+                }
+                throw new Error("Login did not complete. Moodle is still on the login page.");
+            }
+        }
+
+        // After login succeeds, block heavy images/fonts in headless mode to speed up browsing.
+        if (headless) {
+            await page.route("**/*", (route) => {
+                const type = route.request().resourceType();
+                if (type === "image" || type === "media" || type === "font") {
+                    return route.abort();
+                }
+                return route.continue();
+            });
+        }
+
+        onLog("Login successful.");
+
+        return {
+            browser,
+            page,
+        };
+    } catch (error) {
+        await browser.close().catch(() => {});
+        throw error;
     }
-
-    console.log("✓ Login successful!");
-
-    return {
-        browser,
-        page,
-    };
 }
 
 module.exports = {
     loginToLms,
+    LMS_LOGIN_URL,
 };
