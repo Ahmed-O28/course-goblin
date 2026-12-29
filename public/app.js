@@ -608,14 +608,27 @@ el.downloadBtn.addEventListener("click", async () => {
                 : `Downloaded ${data.summary.filesDownloaded} file(s).`
         );
 
-        // Refresh document badges without wiping progress banner.
-        const scan = await apiPost("/api/scan", {
-            courseName: appState.selectedCourse.name,
-            courseUrl: appState.selectedCourse.url,
-            saveDir: el.saveDir.value.trim(),
+        // Mark downloaded items locally (instant, no slow extra Moodle re-scan needed).
+        const selectedSet = new Set(selectedDocIds);
+        el.documentList.querySelectorAll('input[type="checkbox"]').forEach((cb) => {
+            if (selectedSet.has(cb.value)) {
+                cb.dataset.downloaded = "1";
+                cb.checked = false;
+                const row = cb.closest(".doc-row");
+                const badges = row?.querySelector(".doc-badges");
+                if (badges && !badges.querySelector(".badge-local")) {
+                    const b = document.createElement("span");
+                    b.className = "badge badge-local";
+                    b.textContent = "Already saved";
+                    badges.appendChild(b);
+                }
+            }
         });
-        el.folderHint.textContent = `Saved in: ${scan.course.folderPath}`;
-        renderDocuments(scan.sections || []);
+        updateSelectedCount();
+
+        if (data.archive) {
+            el.folderHint.textContent = `ZIP ready: ${data.archive.filename} — open the Downloads tab to save it to your phone.`;
+        }
     } catch (error) {
         el.progressLabel.textContent = "Download failed";
         el.progressStats.textContent = error.message;
