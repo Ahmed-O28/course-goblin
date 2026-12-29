@@ -419,6 +419,14 @@ async function apiPost(url, body = {}) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
     });
+    const contentType = res.headers.get("content-type") || "";
+    if (!contentType.includes("application/json")) {
+        throw new Error(
+            res.status === 502 || res.status === 503 || res.status === 504
+                ? `Server is waking up or restarting (HTTP ${res.status}). Wait a few seconds and try again.`
+                : `Unexpected server response (HTTP ${res.status}).`
+        );
+    }
     const data = await res.json();
     if (!res.ok || !data.ok) {
         throw new Error(data.error || `Request failed (${res.status})`);
